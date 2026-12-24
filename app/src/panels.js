@@ -31,9 +31,8 @@ export class Explorer {
       { id: "n:", name: "Note", is_dir: true, kind: "dir", src: "n", rel: "" },
       { id: "s:", name: sourceName(), is_dir: true, kind: "dir", src: "s", rel: "" },
     ];
-    const frag = h("div", {});
-    for (const r of roots) frag.append(await this.node(r, 0));
-    this.tree.replaceChildren(...frag.childNodes);
+    // le cartelle aperte si caricano tutte insieme, non una dopo l'altra (con Tailscale ogni richiesta costa)
+    this.tree.replaceChildren(...(await Promise.all(roots.map((r) => this.node(r, 0)))));
     this.highlight(this.ctx.activeId());
   }
 
@@ -99,9 +98,8 @@ export class Explorer {
   async fill(kids, item, depth) {
     try {
       const children = await api("/tree", { params: { id: item.id } });
-      const nodes = [];
       const limit = 500;
-      for (const c of children.slice(0, limit)) nodes.push(await this.node(c, depth + 1));
+      const nodes = await Promise.all(children.slice(0, limit).map((c) => this.node(c, depth + 1)));
       if (children.length > limit) {
         nodes.push(h("button", { class: "tree-more", style: { paddingLeft: 22 + depth * 14 + "px" }, onclick: () => this.ctx.open(item.id) },
           `Altri ${children.length - limit} elementi: apri la cartella`));
