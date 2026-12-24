@@ -69,6 +69,21 @@ const ANSWER_SCHEMA = {
   },
   required: ["risposta", "pagine_usate", "file_usati"],
 };
+const LINT_SCHEMA = {
+  type: "object",
+  properties: {
+    contraddizioni: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { frase_a: { type: "string" }, frase_b: { type: "string" }, perche: { type: "string" } },
+        required: ["frase_a", "frase_b", "perche"],
+      },
+    },
+  },
+  required: ["contraddizioni"],
+};
+
 const THEME_SCHEMA = {
   type: "object",
   properties: {
@@ -211,8 +226,8 @@ class AiWorker {
         // così la wiki cresce anche durante la prima lettura dell'archivio (che dura giorni)
         this.cycle = (this.cycle || 0) + 1;
         const steps = this.cycle % 5 === 0
-          ? [this.compileStep, this.themeStep, this.profileStep, this.matchStep]
-          : [this.profileStep, this.matchStep, this.compileStep, this.themeStep];
+          ? [this.compileStep, this.themeStep, this.profileStep, this.matchStep, this.lintStep]
+          : [this.profileStep, this.matchStep, this.compileStep, this.themeStep, this.lintStep];
         let did = false;
         for (const step of steps) {
           if (signal.aborted) break;
@@ -394,6 +409,34 @@ class AiWorker {
         descrizione: String(r.descrizione || ""), sintesi: String(r.sintesi || ""), membri: membriSel },
     });
     if (res.written) this.status.last = { what: "tema", title: res.title, at: Date.now() };
+    return true;
+  }
+
+  // ------------------------------------------------------------ 5. controllo di salute
+  // Due pagine collegate: l'LLM cerca affermazioni che si contraddicono. Il resoconto è in wiki/salute.md.
+  async lintStep(signal) {
+    const { item: it } = await this.server("/wiki/lint/next");
+    if (!it) return false;
+    if (signal.aborted) return true;
+    this.set("running", `Confronto «${it.a.title}» e «${it.b.title}»`);
+    const r = await this.tolerant(() => this.chat(
+      "Due pagine della wiki personale dell'utente parlano di argomenti collegati.\n\n" +
+      `PAGINA A — ${it.a.title}:\n${it.a.text}\n\n` +
+      `PAGINA B — ${it.b.title}:\n${it.b.text}\n\n` +
+      "C'è qualche affermazione della pagina A che contraddice un'affermazione della pagina B? " +
+      "Una contraddizione è quando non possono essere vere tutte e due (date, numeri, luoghi, persone o fatti diversi " +
+      "per la stessa cosa). Non contano le informazioni che ci sono solo in una delle due, né i modi diversi di dire la stessa cosa.\n" +
+      "Rispondi in JSON: contraddizioni, una lista (vuota se non ce ne sono, che è il caso normale). Per ognuna:\n" +
+      "- frase_a: la frase della pagina A, copiata\n- frase_b: la frase della pagina B, copiata\n" +
+      "- perche: in una riga, cosa non torna\nNon inventare: se non sei sicura, lista vuota.",
+      LINT_SCHEMA, 12288), null);
+    const contraddizioni = (r?.contraddizioni || []).slice(0, 5).map((c) => ({
+      frase_a: String(c.frase_a || ""), frase_b: String(c.frase_b || ""), perche: String(c.perche || ""),
+    }));
+    const res = await this.server("/wiki/lint/pair", {
+      method: "POST", body: { a: it.a.entity, b: it.b.entity, model: this.getConfig().aiModel, contraddizioni },
+    });
+    if (res.found) this.status.last = { what: "controllo", title: `${it.a.title} / ${it.b.title}`, at: Date.now() };
     return true;
   }
 

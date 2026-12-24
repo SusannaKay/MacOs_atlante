@@ -85,6 +85,7 @@ With Ollama running on the Mac, the app analyses your files in the background:
 2. **Match**: finds files that share entities and asks the model whether the connection is real
 3. **Compile**: writes a wiki page for every entity that appears in at least 3 files and has something to say: at least 2 sources with real text (notes, documents, PDFs), or 1 with text plus files in at least 2 different places of the archive. Entities that only show up in file names (a folder of ROMs, films, scans) are grouped into one collection page per folder (`wiki/collezioni/`) instead of one page each, and get their own page later if they turn up in a note or a document. Duplicates such as "Rossi Mario" and "Mario Rossi" are merged
 4. **Themes**: once there are enough pages, groups entities that keep showing up in the same files into theme pages (`wiki/temi/`), like "Home" or "Studies". Each page links back to its themes
+5. **Health check** (the "lint" step of the LLM Wiki idea): the model compares pairs of related pages and flags statements that contradict each other, while the engine looks for pages whose sources changed or disappeared after they were written, broken links, orphan pages, topics that keep coming up without a page of their own, and open "to verify" points. Everything ends up in `wiki/salute.md`; nothing is fixed automatically
 
 Suggested links show up as dashed edges in the graph and in a Suggestions panel. Links the model is at least 80% sure about become real links on their own (`auto_accept` in `config.yaml`); the others wait for you.
 
@@ -207,6 +208,7 @@ atlante/
 │   │   ├── wiki.py          compiled wiki pages, index.md, log.md
 │   │   ├── wikiq.py         questions to the wiki and theme pages
 │   │   ├── wikirule.py      which entities get a page, collections, duplicates
+│   │   ├── wikilint.py      health check of the wiki (wiki/salute.md)
 │   │   ├── agenda.py        events, to-dos, event template, sync manifest
 │   │   └── config.py
 │   ├── config.yaml          folders to skip, scan interval

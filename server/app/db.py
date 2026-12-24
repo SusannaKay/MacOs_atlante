@@ -116,6 +116,10 @@ CREATE TABLE IF NOT EXISTS wiki_collections (
     slug TEXT PRIMARY KEY, folder TEXT UNIQUE, title TEXT, members TEXT, updated REAL
 );
 -- entità già considerate come centro di un tema (o già finite in un tema)
+-- controllo di salute: coppie di pagine confrontate dall'LLM in cerca di contraddizioni
+CREATE TABLE IF NOT EXISTS wiki_lint_pairs (
+    a TEXT NOT NULL, b TEXT NOT NULL, checked REAL, result TEXT, model TEXT, PRIMARY KEY (a, b)
+);
 CREATE TABLE IF NOT EXISTS wiki_theme_seen (entity TEXT PRIMARY KEY, at REAL);
 
 -- todo delle note: "- [ ] cosa 📅 2026-10-25" (line = riga nel file, da 0)

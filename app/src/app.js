@@ -21,7 +21,7 @@ function aiPhase(s) {
   if (s.profiled < s.total) return `fase 1/3, letti ${n(s.profiled)}/${n(s.total)}`;
   const matched = Math.min(s.matched, s.profiled);
   if (matched < s.profiled) return `fase 2/3, confrontati ${n(matched)}/${n(s.profiled)}`;
-  return `fase 3/3, wiki: ${n(s.wiki)} pagine`;
+  return `fase 3/3, wiki: ${n(s.wiki)} pagine` + (s.lint_pairs ? ` · ${n(s.lint_pairs)} coppie controllate` : "");
 }
 
 class App {

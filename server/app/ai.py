@@ -97,7 +97,9 @@ def stats(con=Depends(get_con)):
     matched = q("SELECT count(*) FROM ai_match m JOIN items i ON i.id=m.id")
     by = {r["status"]: r["n"] for r in con.execute("SELECT status, count(*) n FROM suggestions GROUP BY status")}
     wiki = q("SELECT count(*) FROM wiki_pages WHERE locked=0 AND title<>''")
-    return {"total": total, "profiled": profiled, "matched": matched, "wiki": wiki, "auto_accept": AUTO_ACCEPT,
+    lint = q("SELECT count(*) FROM wiki_lint_pairs")
+    return {"total": total, "profiled": profiled, "matched": matched, "wiki": wiki, "lint_pairs": lint,
+            "auto_accept": AUTO_ACCEPT,
             "pending": by.get("pending", 0), "accepted": by.get("accepted", 0), "rejected": by.get("rejected", 0)}
 
 
