@@ -193,6 +193,26 @@ Open Ollama, then in Atlante go to *Settings → Collegamenti automatici con Oll
 
 I use `qwen3:8b`: it fits comfortably on a 16 GB Mac and is good enough at extracting entities. Bigger models give better suggestions and slower analysis.
 
+### 6. Optional: history of the vault
+
+Every hour a small script on the server saves a snapshot of the vault (notes, wiki, agenda) in a git repository kept **outside** the vault, on the system disk by default (`/var/lib/atlante/vault-history`). The engine doesn't index it, the offline copy doesn't download it, and it survives if the vault disk dies. The trash and temporary files are left out, and if too many files disappear at once (a disk mounted halfway, say) it stops instead of recording the deletion.
+
+```bash
+cd server/vault-history
+sudo install -m 755 atlante-vault-history.sh /usr/local/bin/atlante-vault-history
+sudo install -m 644 atlante-vault-history.service atlante-vault-history.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now atlante-vault-history.timer
+```
+
+Set `ATLANTE_VAULT` / `ATLANTE_HISTORY` in the service file if your paths differ. To look at the history of a note or bring back an old version:
+
+```bash
+H="git --git-dir=/var/lib/atlante/vault-history --work-tree=/mnt/storage/vault"
+sudo $H log --oneline -- "Some note.md"
+sudo $H show <commit>:"Some note.md"
+sudo $H restore --source=<commit> -- "Some note.md"
+```
+
 ---
 
 ## Project structure
@@ -213,6 +233,7 @@ atlante/
 │   │   ├── agenda.py        events, to-dos, event template, sync manifest
 │   │   └── config.py
 │   ├── config.yaml          folders to skip, scan interval
+│   ├── vault-history/       optional: hourly git snapshots of the vault (systemd timer)
 │   ├── docker-compose.yml
 │   └── .env.example
 └── app/                     the Mac app

@@ -1,0 +1,9 @@
+[Unit]
+Description=Atlante: storico del vault con git
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/atlante-vault-history
+Nice=10
+IOSchedulingClass=idle
