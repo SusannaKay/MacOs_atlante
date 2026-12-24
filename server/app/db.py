@@ -193,6 +193,25 @@ def fts_rename(con, old, new, name, rel):
     con.execute("UPDATE fts_map SET id=? WHERE id=?", (new, old))
 
 
+def forget(con, ids, all_suggestions=False):
+    """Toglie dall'indice degli elementi che non ci sono più (va chiamata dentro writing()).
+    Tag e proprietà messi a mano sui file del server restano: se il file torna, li ritrova.
+    I suggerimenti già decisi restano, a meno di all_suggestions (nota cancellata dall'app)."""
+    ids = [ids] if isinstance(ids, str) else list(ids)
+    fts_del(con, ids)
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        q = ",".join("?" * len(chunk))
+        for sql in ("DELETE FROM items WHERE id IN (%s)", "DELETE FROM links WHERE src IN (%s)",
+                    "DELETE FROM tags WHERE origin='note' AND id IN (%s)",
+                    "DELETE FROM props WHERE origin='note' AND id IN (%s)", "DELETE FROM tasks WHERE id IN (%s)",
+                    "DELETE FROM ai_profiles WHERE id IN (%s)", "DELETE FROM ai_entities WHERE id IN (%s)",
+                    "DELETE FROM ai_match WHERE id IN (%s)"):
+            con.execute(sql % q, chunk)
+        con.execute("DELETE FROM suggestions WHERE %s (a IN (%s) OR b IN (%s))"
+                    % ("" if all_suggestions else "status='pending' AND", q, q), chunk + chunk)
+
+
 def fts_bodies(con, ids, chars):
     """{id: inizio del testo} per alcuni elementi, senza scorrere tutta la ricerca."""
     if not ids:

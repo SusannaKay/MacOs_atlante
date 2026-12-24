@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import agenda, ai, db, notes, wiki, wikilint, wikiq, wikirule
+from .wiki import write_atomic
 from .config import DATA_DIR, TOKEN, VAULT_ROOT
 from .indexer import Indexer, abs_path, item_id, kind_for, parent_of, recompute_year, split_name
 
@@ -343,13 +344,6 @@ def write_vault(path, text):
     write_atomic(path, text)
 
 
-def write_atomic(path, text):
-    tmp = path + ".atlante-tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
-
-
 def register_vault_file(con, rel):
     """Aggiunge/aggiorna subito un file del vault nell'indice (senza aspettare la scansione)."""
     p = os.path.join(VAULT_ROOT, rel)
@@ -537,27 +531,18 @@ def note_delete(body: IdOnly, con=Depends(get_con)):
     src_p = abs_path(body.id)
     trash = os.path.join(VAULT_ROOT, ".trash", time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(trash, exist_ok=True)
-    os.rename(src_p, os.path.join(trash, it["name"]))
+    dest, n = os.path.join(trash, it["name"]), 1
+    while os.path.exists(dest):  # due note con lo stesso nome cancellate nello stesso secondo: non ne perdo una
+        n += 1
+        stem, ext = os.path.splitext(it["name"])
+        dest = os.path.join(trash, "%s %d%s" % (stem, n, ext))
+    os.rename(src_p, dest)
     with db.writing(con):
-        ids = [r["id"] for r in con.execute("SELECT id FROM items WHERE id=? OR substr(id,1,?)=?",
-                                            (body.id, len(body.id) + 1, body.id + "/"))]
-        for i in ids:
-            con.execute("DELETE FROM items WHERE id=?", (i,))
-            db.fts_del(con, i)
-            con.execute("DELETE FROM links WHERE src=?", (i,))
-            con.execute("DELETE FROM tags WHERE id=? AND origin='note'", (i,))
-            con.execute("DELETE FROM props WHERE id=? AND origin='note'", (i,))
-            con.execute("DELETE FROM tasks WHERE id=?", (i,))
-            for t in ("ai_profiles", "ai_entities", "ai_match"):
-                con.execute("DELETE FROM %s WHERE id=?" % t, (i,))
-            con.execute("DELETE FROM suggestions WHERE a=? OR b=?", (i, i))
+        ids = [r["id"] for r in con.execute("SELECT id FROM items WHERE id=? OR (id>? AND id<?)",
+                                            (body.id, body.id + "/", body.id + "0"))]  # «0» viene subito dopo «/»
+        db.forget(con, ids, all_suggestions=True)
     INDEXER.resolve_links()
     return {"ok": True}
-
-
-@app.get("/api/linkname")
-def linkname(id: str, con=Depends(get_con)):
-    return {"link": link_name_for(con, id)}
 
 
 # ---------------------------------------------------------------- tag, proprietà, segnalibri

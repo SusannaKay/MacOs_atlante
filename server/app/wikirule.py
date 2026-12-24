@@ -23,13 +23,12 @@ import threading
 import time
 
 from . import db
-from .ai import ENTITY_ALIAS, entity_key, generated_sql
+from .ai import ENTITY_ALIAS, TEXT_KINDS, entity_key, generated_sql
 from .config import STORAGE_LABEL, VAULT_LABEL, VAULT_ROOT
 from . import wiki
 
 log = logging.getLogger("atlante.wiki")
 
-TEXT_KINDS = ("note", "pdf", "text", "markdown")
 MIN_TEXT = 200            # caratteri di testo estratto perché un file conti come "con testo"
 MIN_COLLECTION = 5        # entità nella stessa cartella per fare una pagina di collezione
 COLL_DIR = "wiki/collezioni"
@@ -208,13 +207,8 @@ def trash_page(con, rel, why):
         dest = os.path.join(VAULT_ROOT, ".trash", time.strftime("%Y%m%d-%H%M%S"), rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         os.replace(p, dest)
-    iid = "n:" + rel
     with db.writing(con):
-        db.fts_del(con, iid)
-        for sql in ("DELETE FROM items WHERE id=?", "DELETE FROM links WHERE src=?",
-                    "DELETE FROM tags WHERE id=? AND origin='note'", "DELETE FROM props WHERE id=? AND origin='note'",
-                    "DELETE FROM tasks WHERE id=?"):
-            con.execute(sql, (iid,))
+        db.forget(con, "n:" + rel)
     wiki.log(con, "cestino", why, rel)
 
 

@@ -274,21 +274,7 @@ class Indexer:
             missing = []
         elif missing:
             with db.writing(con):
-                for i in range(0, len(missing), 500):
-                    chunk = missing[i:i + 500]
-                    q = ",".join("?" * len(chunk))
-                    con.execute("DELETE FROM items WHERE id IN (%s)" % q, chunk)
-                    db.fts_del(con, chunk)
-                    # le note eliminate perdono i propri link/tag/proprietà;
-                    # tag e proprietà messi a mano sui file del server restano (se il file torna, li ritrova)
-                    con.execute("DELETE FROM links WHERE src IN (%s)" % q, chunk)
-                    con.execute("DELETE FROM tags WHERE origin='note' AND id IN (%s)" % q, chunk)
-                    con.execute("DELETE FROM props WHERE origin='note' AND id IN (%s)" % q, chunk)
-                    con.execute("DELETE FROM tasks WHERE id IN (%s)" % q, chunk)
-                    for t in ("ai_profiles", "ai_entities", "ai_match"):
-                        con.execute("DELETE FROM %s WHERE id IN (%s)" % (t, q), chunk)
-                    con.execute("DELETE FROM suggestions WHERE status='pending' AND (a IN (%s) OR b IN (%s))"
-                                % (q, q), chunk + chunk)
+                db.forget(con, missing)
 
         for nid in changed_notes:
             self.index_note(nid)
