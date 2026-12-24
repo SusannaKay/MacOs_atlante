@@ -148,8 +148,12 @@ class AiWorker {
     return (j.models || []).map((m) => ({ name: m.name, size: m.size }));
   }
 
-  async chat(prompt, schema, numCtx = 8192, signal = this.ctrl?.signal) {
+  async chat(prompt, schema, numCtx = 8192, signal = this.ctrl?.signal, { rules = "" } = {}) {
     const model = this.getConfig().aiModel;
+    const system = rules
+      ? SYSTEM + "\n\nREGOLE DELL'UTENTE PER LA WIKI (dal file SCHEMA.md del vault). Seguile sempre; " +
+        "non cambiano il formato JSON richiesto:\n" + rules
+      : SYSTEM;
     const res = await fetch(OLLAMA + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -158,7 +162,7 @@ class AiWorker {
         stream: false,
         format: schema,
         options: { temperature: 0.1, num_ctx: numCtx },
-        messages: [{ role: "system", content: SYSTEM }, { role: "user", content: prompt }],
+        messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
       }),
       signal: signal ? AbortSignal.any([AbortSignal.timeout(300_000), signal]) : AbortSignal.timeout(300_000),
     });
@@ -169,6 +173,15 @@ class AiWorker {
     }
     const j = await res.json();
     return parseJson(j.message?.content);
+  }
+
+  /** Le regole di SCHEMA.md, chieste al motore al massimo ogni 5 minuti (le cambi nel vault, valgono subito dopo). */
+  async rules() {
+    if (this._rules && Date.now() - this._rules.at < 300_000) return this._rules.text;
+    let text = "";
+    try { text = (await this.server("/wiki/schema")).text || ""; } catch { text = this._rules?.text || ""; } // motore vecchio: niente regole
+    this._rules = { text, at: Date.now() };
+    return text;
   }
 
   /** Se il modello risponde in modo illeggibile, salto quel file invece di riprovarlo all'infinito. */
@@ -352,7 +365,7 @@ class AiWorker {
       "Regole: usa solo quello che c'è nelle fonti" + (ex ? " e nella pagina attuale; conserva tutto quello che c'era e aggiungi il nuovo" : "") +
       ". Non inventare. Non scrivere [[link]] e non elencare le fonti: li aggiunge il programma.";
 
-    const r = await this.tolerant(() => this.chat(prompt, WIKI_SCHEMA, 16384), null);
+    const r = await this.tolerant(async () => this.chat(prompt, WIKI_SCHEMA, 16384, undefined, { rules: await this.rules() }), null);
     const base = { entity: it.entity, model, sources: it.sources.map((s) => s.id) };
     if (!r) {
       await this.server("/wiki/page", { method: "POST", body: { ...base, rinvia: true } });
@@ -382,7 +395,7 @@ class AiWorker {
     const membri = it.members.map((m, i) => `${i + 1}. ${m.title}${m.descrizione ? " — " + m.descrizione : ""}` +
       (m.sintesi ? `\n   ${m.sintesi}` : "")).join("\n");
     const temi = it.themes.map((t, i) => `${i + 1}. ${t.title}${t.descrizione ? " — " + t.descrizione : ""}`).join("\n");
-    const r = await this.tolerant(() => this.chat(
+    const r = await this.tolerant(async () => this.chat(
       "Queste pagine della wiki personale dell'utente compaiono spesso negli stessi file. La prima è il centro del gruppo.\n\n" +
       `PAGINE:\n${membri}\n\n` + (temi ? `TEMI GIÀ ESISTENTI:\n${temi}\n\n` : "") +
       "Formano un tema, cioè un argomento della vita o del lavoro dell'utente che le tiene insieme " +
@@ -395,7 +408,7 @@ class AiWorker {
       "- sintesi: 2-4 frasi su cosa riguarda il tema e come si collegano le pagine\n" +
       "- membri: i numeri delle pagine che fanno davvero parte del tema (almeno 3, sempre compreso l'1)\n" +
       "Usa solo quello che c'è scritto qui. Non inventare.",
-      THEME_SCHEMA, 12288), null);
+      THEME_SCHEMA, 12288, undefined, { rules: await this.rules() }), null);
     const base = { seed: it.seed, model };
     if (!r) {
       await this.server("/wiki/theme", { method: "POST", body: { ...base, scarta: true } });
@@ -419,7 +432,7 @@ class AiWorker {
     if (!it) return false;
     if (signal.aborted) return true;
     this.set("running", `Confronto «${it.a.title}» e «${it.b.title}»`);
-    const r = await this.tolerant(() => this.chat(
+    const r = await this.tolerant(async () => this.chat(
       "Due pagine della wiki personale dell'utente parlano di argomenti collegati.\n\n" +
       `PAGINA A — ${it.a.title}:\n${it.a.text}\n\n` +
       `PAGINA B — ${it.b.title}:\n${it.b.text}\n\n` +
@@ -429,7 +442,7 @@ class AiWorker {
       "Rispondi in JSON: contraddizioni, una lista (vuota se non ce ne sono, che è il caso normale). Per ognuna:\n" +
       "- frase_a: la frase della pagina A, copiata\n- frase_b: la frase della pagina B, copiata\n" +
       "- perche: in una riga, cosa non torna\nNon inventare: se non sei sicura, lista vuota.",
-      LINT_SCHEMA, 12288), null);
+      LINT_SCHEMA, 12288, undefined, { rules: await this.rules() }), null);
     const contraddizioni = (r?.contraddizioni || []).slice(0, 5).map((c) => ({
       frase_a: String(c.frase_a || ""), frase_b: String(c.frase_b || ""), perche: String(c.perche || ""),
     }));
@@ -474,7 +487,7 @@ class AiWorker {
       "Rispondi in italiano, in Markdown, in modo chiaro e diretto (elenchi puntati se servono). Usa solo le fonti: " +
       "se non bastano per rispondere, dillo e spiega cosa manca. Non inventare date, nomi o cifre.\n" +
       "JSON: risposta (il testo), pagine_usate (numeri delle P che hai usato), file_usati (numeri delle F che hai usato).",
-      ANSWER_SCHEMA, 16384, signal);
+      ANSWER_SCHEMA, 16384, signal, { rules: await this.rules() });
     const text = String(ans.risposta || "").trim();
     if (!text) throw new Error("Il modello non ha risposto. Riprova, magari con una domanda più precisa.");
     const usedPages = (ans.pagine_usate || []).map((n) => full[Number(n) - 1]?.id).filter(Boolean);

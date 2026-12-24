@@ -436,6 +436,32 @@ def rerender(con, entity):
     return True
 
 
+SCHEMA_FILE = "SCHEMA.md"
+SCHEMA_MAX = 4000      # caratteri di regole passati all'LLM
+
+
+def schema_rules():
+    """Le regole di SCHEMA.md che l'LLM deve seguire: le sezioni «## Regole…», o tutto il file se non ce ne sono."""
+    p = os.path.join(VAULT_ROOT, SCHEMA_FILE)
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            text = f.read(200_000)
+        mtime = os.stat(p).st_mtime
+    except OSError:
+        return "", None
+    _, body = notes.split_frontmatter(text)
+    parts = re.split(r"(?m)^(?=## )", body)
+    rules = [x.strip() for x in parts if re.match(r"## .*regol", x, re.I)]
+    out = "\n\n".join(rules) if rules else body.strip()
+    return out[:SCHEMA_MAX], mtime
+
+
+@router.get("/api/wiki/schema")
+def wiki_schema():
+    text, mtime = schema_rules()
+    return {"text": text, "mtime": mtime, "file": SCHEMA_FILE}
+
+
 @router.get("/api/wiki/stats")
 def wiki_stats(con=Depends(get_con)):
     q = lambda s, *a: con.execute(s, a).fetchone()[0]  # noqa: E731

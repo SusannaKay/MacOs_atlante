@@ -94,6 +94,7 @@ Suggested links show up as dashed edges in the graph and in a Suggestions panel.
 The wiki follows Andrej Karpathy's "LLM Wiki" idea: instead of a database-backed knowledge graph, the LLM maintains a folder of plain Markdown pages in `vault/wiki/`. Each page has a summary, key facts, things to double-check, links to related pages and the list of sources. Pages get updated as new files arrive, not rewritten from scratch. A few rules keep it sane:
 
 - `index.md` and `log.md` are written by the engine, not by the LLM (an 8B model is great at summarizing, less great at keeping a long index consistent)
+- `SCHEMA.md` in the vault is the wiki's rulebook: the sections whose heading starts with "Regole" (or the whole file, if there are none) are sent to the model every time it writes a page, a theme, an answer or a health check. Change them and the next pages follow the new rules
 - generated pages have `generato: atlante` in their frontmatter. Add `bloccata: true` and the page becomes yours: Atlante won't touch it again
 - the wiki is never analysed as a source, so the LLM doesn't end up quoting itself
 
