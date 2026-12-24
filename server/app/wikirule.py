@@ -210,7 +210,8 @@ def trash_page(con, rel, why):
         os.replace(p, dest)
     iid = "n:" + rel
     with db.writing(con):
-        for sql in ("DELETE FROM items WHERE id=?", "DELETE FROM items_fts WHERE id=?", "DELETE FROM links WHERE src=?",
+        db.fts_del(con, iid)
+        for sql in ("DELETE FROM items WHERE id=?", "DELETE FROM links WHERE src=?",
                     "DELETE FROM tags WHERE id=? AND origin='note'", "DELETE FROM props WHERE id=? AND origin='note'",
                     "DELETE FROM tasks WHERE id=?"):
             con.execute(sql, (iid,))

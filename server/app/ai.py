@@ -115,12 +115,7 @@ def next_items(limit: int = 10, con=Depends(get_con)):
         "WHERE i.is_dir=0 AND i.kind NOT IN (%s) AND (p.id IS NULL OR p.mtime IS NOT i.mtime) AND NOT %s "
         "ORDER BY (i.kind='note') DESC, (i.kind IN ('pdf','text','markdown')) DESC, i.mtime DESC LIMIT ?"
         % (",".join("'%s'" % k for k in SKIP_KINDS), generated_sql("i.id")), (max(1, min(limit, 50)),)).fetchall()
-    bodies = {}
-    ids = [r["id"] for r in rows if r["kind"] in TEXT_KINDS]
-    if ids:
-        for b in con.execute("SELECT id, substr(body, 1, ?) FROM items_fts WHERE id IN (%s)" % ",".join("?" * len(ids)),
-                             [EXCERPT_CHARS] + ids):
-            bodies[b[0]] = b[1]
+    bodies = db.fts_bodies(con, [r["id"] for r in rows if r["kind"] in TEXT_KINDS], EXCERPT_CHARS)
     out = []
     for r in rows:
         body = (bodies.get(r["id"]) or "").strip()

@@ -11,17 +11,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import agenda, ai, db, notes, wiki, wikilint, wikiq, wikirule
-from .config import CFG, DATA_DIR, TOKEN, VAULT_ROOT
+from .config import DATA_DIR, TOKEN, VAULT_ROOT
 from .indexer import Indexer, abs_path, item_id, kind_for, parent_of, recompute_year, split_name
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("atlante")
 
-VERSION = "1.8.2"
+VERSION = "1.9.0"
 
 
 @asynccontextmanager
@@ -372,8 +372,8 @@ def register_vault_file(con, rel):
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET size=excluded.size, mtime=excluded.mtime",
             (iid, "n", rel, name, stem, parent_of("n", rel), int(is_dir), ext, "dir" if is_dir else kind,
              0 if is_dir else st.st_size, st.st_mtime))
-        con.execute("DELETE FROM items_fts WHERE id=?", (iid,))
-        con.execute("INSERT INTO items_fts(id,name,rel,body) VALUES(?,?,?,'')", (iid, name, rel))
+        if not con.execute("SELECT 1 FROM fts_map WHERE id=?", (iid,)).fetchone():
+            db.fts_put(con, iid, name, rel)  # il testo lo mette index_note subito dopo
         if not is_dir:
             recompute_year(con, iid)
     return iid, kind
@@ -504,7 +504,7 @@ def note_rename(body: Rename, con=Depends(get_con)):
                 con.execute("UPDATE %s SET id=? WHERE id=?" % t, (nid, mid))
             con.execute("UPDATE links SET src=? WHERE src=?", (nid, mid))
             con.execute("UPDATE links SET target_id=? WHERE target_id=?", (nid, mid))
-            con.execute("UPDATE items_fts SET id=?, name=?, rel=? WHERE id=?", (nid, name, nrel, mid))
+            db.fts_rename(con, mid, nid, name, nrel)
             ai.rename_ids(con, mid, nid)
 
     # riscrivo i link nelle note che puntavano agli elementi spostati
@@ -543,7 +543,7 @@ def note_delete(body: IdOnly, con=Depends(get_con)):
                                             (body.id, len(body.id) + 1, body.id + "/"))]
         for i in ids:
             con.execute("DELETE FROM items WHERE id=?", (i,))
-            con.execute("DELETE FROM items_fts WHERE id=?", (i,))
+            db.fts_del(con, i)
             con.execute("DELETE FROM links WHERE src=?", (i,))
             con.execute("DELETE FROM tags WHERE id=? AND origin='note'", (i,))
             con.execute("DELETE FROM props WHERE id=? AND origin='note'", (i,))

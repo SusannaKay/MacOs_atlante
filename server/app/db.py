@@ -37,6 +37,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
     id UNINDEXED, name, rel, body, tokenize = 'unicode61 remove_diacritics 2'
 );
 
+-- da id dell'elemento a riga della ricerca: in items_fts l'id non ha un indice (UNINDEXED) e cercarlo
+-- vuol dire leggere tutta la tabella. Con questa mappa salvare o cancellare una nota non la scorre più.
+CREATE TABLE IF NOT EXISTS fts_map (id TEXT PRIMARY KEY, rid INTEGER NOT NULL);
+
 -- tag: origin 'user' (messi dall'app su un file) o 'note' (scritti dentro una nota)
 CREATE TABLE IF NOT EXISTS tags (
     id TEXT NOT NULL, tag TEXT NOT NULL, origin TEXT NOT NULL,
@@ -150,8 +154,53 @@ def init():
         cols = {r[1] for r in con.execute("PRAGMA table_info(items)")}
         if "textlen" not in cols:  # lunghezza del testo estratto: serve alla wiki per distinguere i file "solo nome"
             con.execute("ALTER TABLE items ADD COLUMN textlen INTEGER")
+        if not con.execute("SELECT 1 FROM wiki_state WHERE key='fts_map'").fetchone():
+            build_fts_map(con)
         con.commit()
     con.close()
+
+
+def build_fts_map(con):
+    """Una volta sola: riempie fts_map leggendo solo la colonna id della tabella interna di items_fts
+    (veloce: il testo lungo non viene letto). Le righe doppie di uno stesso id vengono tolte."""
+    con.execute("DELETE FROM fts_map")
+    con.execute("INSERT OR REPLACE INTO fts_map(id, rid) SELECT c0, max(id) FROM items_fts_content GROUP BY c0")
+    con.execute("DELETE FROM items_fts WHERE rowid IN (SELECT c.id FROM items_fts_content c "
+                "LEFT JOIN fts_map m ON m.rid=c.id WHERE m.rid IS NULL)")
+    con.execute("INSERT OR REPLACE INTO wiki_state(key, value) VALUES('fts_map', '1')")
+
+
+# ---------------------------------------------------------------- ricerca (items_fts) per id
+
+def fts_del(con, ids):
+    ids = [ids] if isinstance(ids, str) else list(ids)
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        q = ",".join("?" * len(chunk))
+        con.execute("DELETE FROM items_fts WHERE rowid IN (SELECT rid FROM fts_map WHERE id IN (%s))" % q, chunk)
+        con.execute("DELETE FROM fts_map WHERE id IN (%s)" % q, chunk)
+
+
+def fts_put(con, iid, name, rel, body=""):
+    fts_del(con, iid)
+    cur = con.execute("INSERT INTO items_fts(id,name,rel,body) VALUES(?,?,?,?)", (iid, name, rel, body))
+    con.execute("INSERT OR REPLACE INTO fts_map(id, rid) VALUES(?,?)", (iid, cur.lastrowid))
+
+
+def fts_rename(con, old, new, name, rel):
+    con.execute("UPDATE items_fts SET id=?, name=?, rel=? WHERE rowid=(SELECT rid FROM fts_map WHERE id=?)",
+                (new, name, rel, old))
+    con.execute("UPDATE fts_map SET id=? WHERE id=?", (new, old))
+
+
+def fts_bodies(con, ids, chars):
+    """{id: inizio del testo} per alcuni elementi, senza scorrere tutta la ricerca."""
+    if not ids:
+        return {}
+    q = ",".join("?" * len(ids))
+    return {r[0]: r[1] for r in con.execute(
+        "SELECT m.id, substr(f.body, 1, ?) FROM fts_map m JOIN items_fts f ON f.rowid=m.rid WHERE m.id IN (%s)" % q,
+        [chars] + list(ids))}
 
 
 @contextmanager

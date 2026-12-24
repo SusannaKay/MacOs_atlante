@@ -192,7 +192,6 @@ class Indexer:
         root = ROOTS[src]
         patterns = CFG["exclude"] if src == "s" else CFG["vault_exclude"]
         con = self.con
-        gen = int(time.time() * 1000)
         self.status["scanning"] = src
         self.status["scanned"] = 0
         t0 = time.time()
@@ -279,7 +278,7 @@ class Indexer:
                     chunk = missing[i:i + 500]
                     q = ",".join("?" * len(chunk))
                     con.execute("DELETE FROM items WHERE id IN (%s)" % q, chunk)
-                    con.execute("DELETE FROM items_fts WHERE id IN (%s)" % q, chunk)
+                    db.fts_del(con, chunk)
                     # le note eliminate perdono i propri link/tag/proprietà;
                     # tag e proprietà messi a mano sui file del server restano (se il file torna, li ritrova)
                     con.execute("DELETE FROM links WHERE src IN (%s)" % q, chunk)
@@ -315,12 +314,8 @@ class Indexer:
                    ON CONFLICT(id) DO UPDATE SET name=excluded.name, stem=excluded.stem, parent=excluded.parent,
                      is_dir=excluded.is_dir, ext=excluded.ext, kind=excluded.kind, size=excluded.size,
                      mtime=excluded.mtime, enriched=0""", rows)
-            ids = [r[0] for r in rows]
-            for i in range(0, len(ids), 500):
-                chunk = ids[i:i + 500]
-                con.execute("DELETE FROM items_fts WHERE id IN (%s)" % ",".join("?" * len(chunk)), chunk)
-            con.executemany("INSERT INTO items_fts(id,name,rel,body) VALUES(?,?,?,'')",
-                            [(r[0], r[3], r[2]) for r in rows])
+            for r in rows:
+                db.fts_put(con, r[0], r[3], r[2])
             for r in rows:
                 if not r[6]:
                     recompute_year(con, r[0])
@@ -350,51 +345,66 @@ class Indexer:
             con.executemany("INSERT OR REPLACE INTO props(id,key,value,origin) VALUES(?,?,?,'note')",
                             [(nid, k, v) for k, v in info["props"].items()])
             r = con.execute("SELECT name, rel FROM items WHERE id=?", (nid,)).fetchone()
-            con.execute("DELETE FROM items_fts WHERE id=?", (nid,))
             if r:
-                con.execute("INSERT INTO items_fts(id,name,rel,body) VALUES(?,?,?,?)",
-                            (nid, r["name"], r["rel"], info["body"][:CFG["text_max_chars"]]))
+                db.fts_put(con, nid, r["name"], r["rel"], info["body"][:CFG["text_max_chars"]])
+            else:
+                db.fts_del(con, nid)
             con.execute("UPDATE items SET textlen=? WHERE id=?", (len(info["body"].strip()), nid))
             con.execute("UPDATE items SET meta_year=?, enriched=1 WHERE id=?", (info["year"], nid))
             recompute_year(con, nid)
 
+    @staticmethod
+    def _resolver(con):
+        """Tutti i modi di risolvere un [[link]], preparati con una sola lettura degli elementi.
+        Prima ogni link faceva fino a sei ricerche nel database, quasi tutte senza indice."""
+        ids, n_rel, n_stem, n_name, s_rel, s_name = set(), {}, {}, {}, {}, {}
+        rows = con.execute("SELECT id, src, rel, name, stem, kind FROM items").fetchall()
+        rows.sort(key=lambda r: len(r["rel"]))  # a parità di nome vince il percorso più corto
+        for r in rows:
+            ids.add(r["id"])
+            rel, name = r["rel"].lower(), r["name"].lower()
+            if r["src"] == "n":
+                n_rel.setdefault(rel, r["id"])
+                n_name.setdefault(name, r["id"])
+                if r["kind"] == "note":
+                    n_stem.setdefault(r["stem"], r["id"])
+            else:
+                s_rel.setdefault(rel, r["id"])
+                s_name.setdefault(name, r["id"])
+
+        def resolve(target):
+            t = target.strip()
+            if t.startswith("/"):  # percorso esplicito sul server: [[/books/libro.epub]]
+                iid = "s:" + t.strip("/")
+                return iid if iid in ids else None
+            low = t.lower()
+            for cand in (low, low + ".md"):
+                if cand in n_rel:
+                    return n_rel[cand]
+            base = low.rsplit("/", 1)[-1]
+            hit = n_stem.get(base[:-3] if base.endswith(".md") else base) or n_name.get(base)
+            return hit or s_rel.get(low) or s_name.get(base)
+        return resolve
+
     def resolve(self, target, con=None):
         """Trova l'elemento a cui punta [[target]]."""
-        con = con or self.con
-        t = target.strip()
-        if t.startswith("/"):  # percorso esplicito sul server: [[/books/libro.epub]]
-            r = con.execute("SELECT id FROM items WHERE id=?", ("s:" + t.strip("/"),)).fetchone()
-            return r["id"] if r else None
-        for cand in (t, t + ".md"):
-            r = con.execute("SELECT id FROM items WHERE src='n' AND rel=? COLLATE NOCASE", (cand,)).fetchone()
-            if r:
-                return r["id"]
-        base = t.rsplit("/", 1)[-1].lower()
-        r = con.execute("SELECT id FROM items WHERE src='n' AND kind='note' AND stem=? ORDER BY length(rel) LIMIT 1",
-                        (base[:-3] if base.endswith(".md") else base,)).fetchone()
-        if r:
-            return r["id"]
-        r = con.execute("SELECT id FROM items WHERE src='n' AND lower(name)=? ORDER BY length(rel) LIMIT 1",
-                        (base,)).fetchone()
-        if r:
-            return r["id"]
-        r = con.execute("SELECT id FROM items WHERE src='s' AND rel=? COLLATE NOCASE", (t,)).fetchone()
-        if r:
-            return r["id"]
-        r = con.execute("SELECT id FROM items WHERE src='s' AND lower(name)=? ORDER BY length(rel) LIMIT 1",
-                        (base,)).fetchone()
-        return r["id"] if r else None
+        return self._resolver(con or self.con)(target)
 
     def resolve_links(self):
         # connessione propria: la chiamano anche le richieste e la wiki da altri thread,
         # mentre la scansione usa self.con (sqlite non vuole due thread sulla stessa connessione)
         con = db.connect()
         try:
-            rows = con.execute("SELECT DISTINCT target_raw FROM links").fetchall()
-            mapping = {r["target_raw"]: self.resolve(r["target_raw"], con) for r in rows}
-            with db.writing(con):
-                con.executemany("UPDATE links SET target_id=? WHERE target_raw=?",
-                                [(v, k) for k, v in mapping.items()])
+            resolve = self._resolver(con)
+            cache, changes = {}, []
+            for rowid, raw, cur in con.execute("SELECT rowid, target_raw, target_id FROM links"):
+                if raw not in cache:
+                    cache[raw] = resolve(raw)
+                if cache[raw] != cur:
+                    changes.append((cache[raw], rowid))
+            if changes:  # aggiorno solo i link che cambiano davvero
+                with db.writing(con):
+                    con.executemany("UPDATE links SET target_id=? WHERE rowid=?", changes)
         finally:
             con.close()
 
@@ -431,9 +441,7 @@ class Indexer:
                                 (year, len((body or "").strip()), r["id"]))
                     if body:
                         row = con.execute("SELECT name, rel FROM items WHERE id=?", (r["id"],)).fetchone()
-                        con.execute("DELETE FROM items_fts WHERE id=?", (r["id"],))
-                        con.execute("INSERT INTO items_fts(id,name,rel,body) VALUES(?,?,?,?)",
-                                    (r["id"], row["name"], row["rel"], body))
+                        db.fts_put(con, r["id"], row["name"], row["rel"], body)
                     recompute_year(con, r["id"])
 
 
