@@ -295,6 +295,8 @@ class Indexer:
             self.index_note(nid)
         if changed_notes or missing or changed:
             self.resolve_links()
+            # l'app guarda questo numero: se cambia, ricarica l'elenco dei file (file spostati da fuori)
+            self.status["rev"] = self.status.get("rev", 0) + 1
 
         self.status["last_scan"][src] = {"at": time.time(), "items": count, "seconds": round(time.time() - t0, 1),
                                          "changed": changed, "removed": len(missing)}

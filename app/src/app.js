@@ -503,6 +503,9 @@ class App {
     try {
       const s = await api("/status");
       if (isOffline()) { this.pollStatus(); return; }
+      // file aggiunti, spostati o tolti fuori dall'app (Terminale, File Browser…): aggiorno l'elenco
+      if (s.rev != null && this._rev != null && s.rev !== this._rev) this.explorer.refresh();
+      this._rev = s.rev;
       conn.className = "st-conn ok";
       conn.textContent = isLocalMode()
         ? `${(s.items.s || 0).toLocaleString("it-IT")} file in «${sourceName()}» · ${(s.items.n || 0).toLocaleString("it-IT")} note`

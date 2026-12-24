@@ -110,6 +110,7 @@ export class NoteView {
       this.ctx.changed(this);
     } catch (e) {
       this.el.replaceChildren(h("div", { class: "empty" }, h("p", {}, e.message)));
+      if (e.status === 404) this.ctx.treeChanged(); // la nota non c'è più: tolgo il link rimasto nell'elenco
     }
   }
 
