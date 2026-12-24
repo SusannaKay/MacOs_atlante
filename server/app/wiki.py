@@ -129,7 +129,7 @@ WHERE p.summary <> '' AND coalesce(w.locked, 0) = 0 AND NOT {gen}
 GROUP BY e.entity
 HAVING n >= ? AND n <= ? AND fresh > 0 AND (max(sk.sources) IS NULL OR n > max(sk.sources))
 ORDER BY (max(w.updated) IS NOT NULL), n DESC
-LIMIT 1
+LIMIT 40
 """.format(gen=generated_sql("i.id"))
 
 
@@ -243,10 +243,8 @@ def related_pages(con, entity):
 def wiki_next(con=Depends(get_con)):
     from . import wikirule
     wikirule.rebuild_collections(con)
-    for _ in range(40):
-        row = con.execute(PICK, (MIN_FILES, COMMON_ENTITY)).fetchone()
-        if not row:
-            return {"item": None}
+    # una sola interrogazione per 40 candidati (prima la rifacevo per ogni entità scartata)
+    for row in con.execute(PICK, (MIN_FILES, COMMON_ENTITY)).fetchall():
         ent = row["entity"]
         page = con.execute("SELECT * FROM wiki_pages WHERE entity=?", (ent,)).fetchone()
         if not (page and page["title"]):  # le pagine nuove solo se passano la regola (vedi wikirule)
@@ -390,14 +388,24 @@ def write_index(con):
 def log(con, op, what, pages):
     p = os.path.join(VAULT_ROOT, "log.md")
     line = "- %s | %s | %s | %s\n" % (now_local().strftime("%Y-%m-%d %H:%M"), op, one_line(what, 200), pages)
-    try:
-        with open(p, encoding="utf-8") as f:
-            text = f.read()
-    except FileNotFoundError:
-        text = "# Log\n\n"
-    if not text.endswith("\n"):
-        text += "\n"
-    save_note(con, "log.md", text + line)
+    # aggiungo in fondo invece di riscrivere tutto il file (il log cresce sempre)
+    new = not os.path.exists(p)
+    with open(p, "a", encoding="utf-8") as f:
+        if new:
+            f.write("# Log\n\n")
+        elif os.path.getsize(p) and not _ends_with_newline(p):
+            f.write("\n")
+        f.write(line)
+    iid, _ = HOOKS["register"](con, "log.md")
+    with open(p, "rb") as f:  # per la ricerca basta la parte recente
+        f.seek(max(0, os.path.getsize(p) - 60_000))
+        HOOKS["index_note"](iid, f.read().decode("utf-8", "ignore"))
+
+
+def _ends_with_newline(p):
+    with open(p, "rb") as f:
+        f.seek(-1, os.SEEK_END)
+        return f.read(1) == b"\n"
 
 
 @router.post("/api/wiki/page")
