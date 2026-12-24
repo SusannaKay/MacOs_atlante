@@ -37,6 +37,9 @@ MIN_FILES = 3          # un'entità diventa una pagina quando compare in almeno 
 BATCH = 8              # fonti nuove per ogni passaggio dell'LLM
 RELATED = 25           # pagine proposte all'LLM come possibili collegamenti
 MAX_DETAILS = 6000     # caratteri della pagina attuale passati all'LLM
+EXCERPT = 1500         # caratteri di testo vero per ogni fonte (i pezzi che parlano dell'entità)
+EXCERPT_TOTAL = 9000   # e in tutto, per passaggio
+TEXT_KINDS = ("note", "pdf", "text", "markdown")
 
 try:
     from zoneinfo import ZoneInfo
@@ -148,19 +151,82 @@ def free_slug(con, entity):
         slug = "%s-%d" % (base, n)
 
 
-def fresh_sources(con, entity, limit=BATCH):
+def source_text(r):
+    """Testo intero di una fonte che ne ha (note, PDF, documenti di testo); stringa vuota per le altre."""
+    if r["kind"] not in TEXT_KINDS or (r["textlen"] is not None and r["textlen"] <= 200):
+        return ""
+    try:
+        if r["kind"] == "note":
+            with open(os.path.join(VAULT_ROOT, r["rel"]), encoding="utf-8", errors="replace") as f:
+                return notes.split_frontmatter(f.read(300_000))[1]
+        from .indexer import extract
+        return extract(r["id"], r["kind"], r["size"] or 0)[0] or ""
+    except Exception:  # noqa: BLE001 - file sparito, PDF rotto…: resta il riassunto
+        return ""
+
+
+def excerpt(text, entity, aliases=(), limit=EXCERPT):
+    """I pezzi del testo che parlano dell'entità (o dei suoi alias), nell'ordine in cui compaiono."""
+    from .ai import norm_entity
+    text = re.sub(r"[ \t]+", " ", text.replace("\r", "")).strip()
+    if not text or limit <= 0:
+        return ""
+    chunks = []
+    for para in re.split(r"\n\s*\n", text):
+        para = para.strip()
+        while len(para) > 700:  # paragrafi lunghi: a pezzi, tagliando a fine frase quando si può
+            cut = para.rfind(". ", 300, 700)
+            cut = cut + 1 if cut > 0 else 700
+            chunks.append(para[:cut].strip())
+            para = para[cut:].strip()
+        if para:
+            chunks.append(para)
+    names = [norm_entity(x) for x in [entity, *aliases]]
+    names = [n for n in names if n]
+    words = {w for n in names for w in n.split() if len(w) >= 3}
+    scored = []
+    for i, c in enumerate(chunks):
+        low = " %s " % norm_entity(c) if c else ""
+        score = sum(3 for n in names if " %s " % n in low) + sum(1 for w in words if " %s " % w in low)
+        if score:
+            scored.append((score, i))
+    if not scored:
+        return text[:min(limit, 600)].strip()
+    picked, used, seen = [], 0, set()
+    for score, i in sorted(scored, key=lambda x: (-x[0], x[1])):
+        if used >= limit:
+            break
+        if chunks[i] in seen:  # lo stesso paragrafo ripetuto (intestazioni, firme…)
+            continue
+        seen.add(chunks[i])
+        c = chunks[i][:limit - used]
+        picked.append((i, c))
+        used += len(c) + 5
+    picked.sort()
+    out = []
+    for n, (i, c) in enumerate(picked):
+        if n and i != picked[n - 1][0] + 1:
+            out.append("[…]")
+        out.append(c)
+    return "\n".join(out)
+
+
+def fresh_sources(con, entity, limit=BATCH, aliases=()):
     rows = con.execute(
-        "SELECT i.id, i.src, i.rel, i.name, i.kind, i.year, p.summary FROM ai_entities e "
+        "SELECT i.id, i.src, i.rel, i.name, i.kind, i.year, i.size, i.textlen, p.summary FROM ai_entities e "
         "JOIN items i ON i.id=e.id JOIN ai_profiles p ON p.id=e.id AND p.mtime=i.mtime "
         "LEFT JOIN wiki_sources ws ON ws.entity=e.entity AND ws.id=e.id "
         "WHERE e.entity=? AND ws.id IS NULL AND p.summary<>'' AND NOT " + generated_sql("i.id") + " "
         "ORDER BY i.mtime DESC LIMIT ?", (entity, limit)).fetchall()
     out = []
+    budget = EXCERPT_TOTAL
     for r in rows:
         ents = [x[0] for x in con.execute("SELECT entity FROM ai_entities WHERE id=? AND entity<>? LIMIT 8",
                                           (r["id"], entity))]
+        text = excerpt(source_text(r), entity, aliases, min(EXCERPT, budget)) if budget > 0 else ""
+        budget -= len(text)
         out.append({"id": r["id"], "path": ("vault/" if r["src"] == "n" else "") + r["rel"], "name": r["name"],
-                    "kind": r["kind"], "year": r["year"], "summary": r["summary"], "entities": ents})
+                    "kind": r["kind"], "year": r["year"], "summary": r["summary"], "entities": ents, "text": text})
     return out
 
 
@@ -199,7 +265,8 @@ def wiki_next(con=Depends(get_con)):
                         "sintesi": page["sintesi"] or "", "dettagli": (page["dettagli"] or "")[:MAX_DETAILS],
                         "da_verificare": jl(page["verificare"]), "alias": jl(page["alias"])}
         return {"item": {"entity": ent, "total": row["n"], "fresh": row["fresh"], "existing": existing,
-                         "sources": fresh_sources(con, ent), "related": related_pages(con, ent)}}
+                         "sources": fresh_sources(con, ent, aliases=jl(page["alias"]) if page else ()),
+                         "related": related_pages(con, ent)}}
     return {"item": None}
 
 

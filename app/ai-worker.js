@@ -337,9 +337,11 @@ class AiWorker {
     const name = ex?.title || it.entity;
     this.set("running", `${ex ? "Aggiorno" : "Scrivo"} la pagina «${name}»`);
 
+    // per note e documenti il motore manda anche i pezzi di testo che parlano dell'entità: valgono più del riassunto
     const fonti = it.sources.map((s, i) =>
       `${i + 1}. ${s.path}${s.year ? ` (${s.year})` : ""} — ${s.summary}` +
-      (s.entities?.length ? ` [compare con: ${s.entities.join(", ")}]` : "")).join("\n");
+      (s.entities?.length ? ` [compare con: ${s.entities.join(", ")}]` : "") +
+      (s.text ? `\n   TESTO DEL FILE (estratto):\n   ${s.text.replace(/\n/g, "\n   ")}` : "")).join("\n");
     const pagine = it.related.map((r, i) => `${i + 1}. ${r.title}${r.descrizione ? " — " + r.descrizione : ""}`).join("\n");
     const attuale = ex
       ? `PAGINA ATTUALE (da aggiornare, non da riscrivere da zero):\nTitolo: ${ex.title}\nDescrizione: ${ex.descrizione}\n` +
@@ -362,7 +364,7 @@ class AiWorker {
       "date, importi, pratiche, persone coinvolte, cosa è successo e quando\n" +
       "- da_verificare: fatti incerti o fonti che si contraddicono\n" +
       "- collegati: i numeri delle pagine della wiki legate davvero a questa (lista vuota se nessuna)\n\n" +
-      "Regole: usa solo quello che c'è nelle fonti" + (ex ? " e nella pagina attuale; conserva tutto quello che c'era e aggiungi il nuovo" : "") +
+      "Regole: quando c'è il TESTO DEL FILE, prendi date, nomi e cifre da lì e non dal riassunto. Usa solo quello che c'è nelle fonti" + (ex ? " e nella pagina attuale; conserva tutto quello che c'era e aggiungi il nuovo" : "") +
       ". Non inventare. Non scrivere [[link]] e non elencare le fonti: li aggiunge il programma.";
 
     const r = await this.tolerant(async () => this.chat(prompt, WIKI_SCHEMA, 16384, undefined, { rules: await this.rules() }), null);
