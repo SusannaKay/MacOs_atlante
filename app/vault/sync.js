@@ -194,7 +194,15 @@ class VaultSync {
         if (isNote(rel)) return this.conflict(rel, s, conflicts);
         return this.download(rel, s);
       }
-      if (lChanged && sChanged) return isNote(rel) ? this.conflict(rel, s, conflicts) : this.download(rel, s);
+      if (lChanged && sChanged) {
+        if (!isNote(rel)) return this.download(rel, s);
+        const sh = await this.serverHash(rel, s);
+        // la stessa modifica è arrivata da tutte e due le parti (es. un todo spuntato mentre la rete cadeva)
+        if (sh && sh === this.hashLocal(rel)) return this.remember(rel, s.mtime);
+        // sul server è cambiata solo la data, non il contenuto: la tua modifica vince e basta
+        if (sh && sh === st.hash) return this.upload(rel, s.mtime, conflicts);
+        return this.conflict(rel, s, conflicts);
+      }
       if (lChanged) return isNote(rel) ? this.upload(rel, st.smtime, conflicts) : this.download(rel, s);
       if (sChanged) return this.download(rel, s);
       return undefined;
@@ -251,7 +259,7 @@ class VaultSync {
     this.state.files[rel] = { smtime: s.mtime, hash: sha1(buf), lmtime: fs.statSync(p).mtimeMs };
   }
 
-  async upload(rel, baseMtime, conflicts) {
+  async upload(rel, baseMtime, conflicts, retried = false) {
     const p = this.local.abs(rel);
     const lmtime = fs.statSync(p).mtimeMs;
     const buf = fs.readFileSync(p);
@@ -262,7 +270,16 @@ class VaultSync {
       if (e.status !== 409) throw e;
       const { files } = await this.req("/sync/manifest");
       const s = files.find((f) => f.rel === rel);
-      if (s) await this.conflict(rel, s, conflicts);
+      if (!s) return;
+      const sh = await this.serverHash(rel, s);
+      const st = this.state.files[rel];
+      if (sh && sh === sha1(buf)) { // il server ha già proprio questo testo
+        this.state.files[rel] = { smtime: s.mtime, hash: sh, lmtime };
+        return;
+      }
+      // sul server il contenuto è quello di prima, è cambiata solo la data: riprovo una volta con la data nuova
+      if (!retried && sh && st && sh === st.hash) return this.upload(rel, s.mtime, conflicts, true);
+      await this.conflict(rel, s, conflicts);
     }
   }
 
