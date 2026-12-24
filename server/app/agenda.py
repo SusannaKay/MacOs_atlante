@@ -31,7 +31,6 @@ SYNC_SKIP = (".trash", ".atlante")
 SKIP_PREFIXES = ("n:_modelli/", "n:.trash/", "n:wiki/")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 REL_DUE_RE = re.compile(r"📅\s*([+-]?\d{1,3})(?![\d-])")
-STATI = ("idea", "in preparazione", "confermato", "fatto", "annullato")
 
 DEFAULT_TEMPLATE = """---
 tipo: evento

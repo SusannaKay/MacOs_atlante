@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from . import db, notes
-from .ai import COMMON_ENTITY, generated_sql, get_con
+from .ai import COMMON_ENTITY, TEXT_KINDS, generated_sql, get_con
 from .config import STORAGE_LABEL, VAULT_LABEL, VAULT_ROOT
 
 router = APIRouter()
@@ -39,7 +39,6 @@ RELATED = 25           # pagine proposte all'LLM come possibili collegamenti
 MAX_DETAILS = 6000     # caratteri della pagina attuale passati all'LLM
 EXCERPT = 1500         # caratteri di testo vero per ogni fonte (i pezzi che parlano dell'entità)
 EXCERPT_TOTAL = 9000   # e in tutto, per passaggio
-TEXT_KINDS = ("note", "pdf", "text", "markdown")
 
 try:
     from zoneinfo import ZoneInfo
@@ -537,7 +536,7 @@ def wiki_schema():
     return {"text": text, "mtime": mtime, "file": SCHEMA_FILE}
 
 
-@router.get("/api/wiki/stats")
+@router.get("/api/wiki/stats")  # non la usa l'app (le cifre sono in /api/ai/stats): resta per controlli a mano
 def wiki_stats(con=Depends(get_con)):
     q = lambda s, *a: con.execute(s, a).fetchone()[0]  # noqa: E731
     return {"pages": q("SELECT count(*) FROM wiki_pages WHERE locked=0 AND title<>''"),

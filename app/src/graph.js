@@ -540,7 +540,6 @@ export class GraphView {
     if (yr) this.exploreYear(yr.year);
   }
 
-  redraw() { this.renderLegend(); this.draw(); }
 
   destroy() {
     this.sim?.stop();

@@ -134,11 +134,6 @@ export function download(id) {
   else window.open(url, "_blank");
 }
 
-export function openExternal(url) {
-  if (bridge) bridge.openExternal(url);
-  else window.open(url, "_blank", "noopener");
-}
-
 export const hasBridge = () => Boolean(bridge);
 export const isMacApp = () => bridge?.platform === "darwin";
 export const onCommand = (fn) => bridge?.onCommand(fn);

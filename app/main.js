@@ -247,9 +247,6 @@ ipcMain.handle("vault:reveal", () => shell.openPath(vault.root));
 ipcMain.handle("download", (e, url) => {
   e.sender.downloadURL(url);
 });
-ipcMain.handle("open-external", (_e, url) => {
-  if (/^https?:/i.test(url)) shell.openExternal(url);
-});
 
 function buildMenu() {
   const send = (cmd) => () => BrowserWindow.getFocusedWindow()?.webContents.send("command", cmd);

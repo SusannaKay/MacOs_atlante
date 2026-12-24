@@ -1,5 +1,5 @@
 // Pannelli laterali: esplora, cerca, tag, segnalibri (sinistra) e informazioni (destra).
-import { api, thumbUrl, sourceName } from "./api.js";
+import { api, sourceName } from "./api.js";
 import { GraphView } from "./graph.js";
 import {
   h, icon, kindLabel, displayName, linkFor, toast, contextMenu, prompt, confirmBox, debounce, YEAR_SRC,
@@ -654,4 +654,4 @@ export class InfoPanel {
   }
 }
 
-export { kindDot, thumbUrl };
+export { kindDot };

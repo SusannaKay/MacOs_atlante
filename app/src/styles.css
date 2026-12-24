@@ -722,14 +722,6 @@ button.link:hover { background: var(--bg-hover); }
 .pick .path bdi { direction: ltr; unicode-bidi: isolate; }
 .welcome .err { color: var(--danger); }
 
-/* ------------------------------------------------------------------ domande alla wiki */
-.ask-form { min-width: 460px; }
-.ask-form textarea {
-  font: inherit; resize: vertical; min-height: 70px; padding: 8px 10px; color: var(--text);
-  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-s);
-}
-.ask-form textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-
 .settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 -22px 2px; padding: 0 22px; }
 .settings-tab {
   border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 13px; padding: 7px 10px;
